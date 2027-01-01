@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Ape Clash VR</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;background:#12352b}
+#ui{position:fixed;left:16px;bottom:16px;max-width:340px;background:#fff4d6;color:#2b1c10;padding:16px;border-radius:14px}
+h1{margin:0 0 8px;font-size:22px}p{margin:6px 0}
+button{font:700 18px system-ui;padding:12px 20px;border:0;border-radius:10px;background:#ff8a1f;color:#2b1c10}
+#info{position:fixed;top:12px;left:12px;color:#fff;font-weight:700;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<div id="ui">
+<h1>Ape Clash <small>v2</small></h1>
+<p>Push off floors, walls and trees with your hands. See your ape in the mirror by the yellow line.</p>
+<p>A or X: calibrate (arms out in a T). Right stick: turn. B or Y: back to start.</p>
+<button id="go" disabled>Checking for VR…</button>
+<p id="where"></p>
+<p>Shop: touch a stand with your hand.</p>
+</div>
+<div id="info"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.149.0/three.min.js"></script>
+<script>
+const TITLE_ID=''; // paste your PlayFab Title ID between the quotes (never the secret key)
+const V=(x=0,y=0,z=0)=>new THREE.Vector3(x,y,z), UP=V(0,1,0), R=.12;
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight); renderer.xr.enabled=true;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();
+scene.background=new THREE.Color('#4f7f86'); scene.fog=new THREE.Fog('#4f7f86',10,45);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.05,100);
+camera.position.y=1.6;
+const rig=new THREE.Group(); rig.add(camera); scene.add(rig);
+scene.add(new THREE.HemisphereLight('#dff4ff','#3c5230',.95));
+const sun=new THREE.DirectionalLight('#fff1c4',.6); sun.position.set(4,9,3); scene.add(sun);
+/* chunky 16px noise texture, tinted by each colour */
+const pix=document.createElement('canvas'); pix.width=pix.height=16;
+const pc=pix.getContext('2d');
+for(let y=0;y<16;y++)for(let x=0;x<16;x++){const v=170+Math.random()*85|0;pc.fillStyle=`rgb(${v},${v},${v})`;pc.fillRect(x,y,1,1)}
+const grain=new THREE.CanvasTexture(pix);
+grain.magFilter=THREE.NearestFilter; grain.wrapS=grain.wrapT=THREE.RepeatWrapping;
+const mat=c=>new THREE.MeshLambertMaterial({color:c,map:grain,flatShading:true});
+
+/* map: every solid is a box you can climb */
+const solids=[];
+function box(x,y,z,w,h,d,c,slip){
+  const geo=new THREE.BoxGeometry(w,h,d), uv=geo.attributes.uv;
+  [[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]].forEach(([u,v],f)=>{for(let i=f*4;i<f*4+4;i++)uv.setXY(i,uv.getX(i)*u,uv.getY(i)*v)});
+  const m=new THREE.Mesh(geo,mat(c));
+  m.position.set(x,y,z); scene.add(m);
+  const b=new THREE.Box3(V(x-w/2,y-h/2,z-d/2),V(x+w/2,y+h/2,z+d/2)); b.slip=slip; solids.push(b);
+}
+box(0,-.5,0,50,1,50,'#4f8f3a');
+[[0,-25,50,1],[0,25,50,1],[-25,0,1,50],[25,0,1,50]].forEach(([x,z,w,d])=>box(x,6,z,w,12,d,'#6d5a48'));
+/* forest */
+[[-6,-6],[7,-5],[-8,7],[6,9],[0,-13],[13,3],[-14,-3],[-16,14],[15,-15]].forEach(([x,z],i)=>{
+  box(x,5,z,1.4,10,1.4,'#7a4a25');
+  for(let k=0;k<4;k++){const a=(i+k)*1.57; box(x+Math.cos(a)*1.3,1.6+k*2,z+Math.sin(a)*1.3,1.3,.3,1.3,'#a86b34')}
+  box(x,10.4,z,4.5,.8,4.5,'#2f7a46');
+});
+/* treehouse and rope-style bridge between two trees */
+box(-6,6.2,-6,4,.3,4,'#c99552'); box(-6,7.4,-7.9,4,2,.2,'#a86b34');
+for(let i=1;i<13;i++) box(-6+i,6.2,-6+i/13,.7,.15,1.2,'#c99552');
+/* cave */
+box(16,1.5,14,.8,3,9,'#777b84'); box(20,1.5,14,.8,3,9,'#777b84'); box(18,3.3,14,5,.6,9,'#666a73');
+/* climbing stones */
+for(let i=0;i<9;i++) box(-18+i*1.9,.4+i*.45,-17+(i%2)*1.3,1.2,.8+i*.9,1.2,'#8d8f96');
+/* slippery ice slide */
+for(let i=0;i<8;i++) box(-19,3.6-i*.45,2+i*1.3,3,.3,1.35,'#bfeaff',true);
+box(-19,3.6,.2,3,.3,2.4,'#c99552');
+box(3,1,2,1.5,2,1.5,'#8d8f96'); box(-3,1.5,2,.4,3,4,'#c99552');
+
+/* low-poly leaf clumps and bushes (scenery only) */
+const clump=(x,y,z,r,c)=>{const o=new THREE.Mesh(new THREE.IcosahedronGeometry(r,0),mat(c));o.position.set(x,y,z);o.rotation.set(x,z,y);scene.add(o)};
+[[-6,-6],[7,-5],[-8,7],[6,9],[0,-13],[13,3],[-14,-3],[-16,14],[15,-15]].forEach(([x,z])=>{
+  clump(x,11.8,z,2.4,'#1f5c3a'); clump(x+1.8,11,z+1,1.5,'#2f7a46'); clump(x-1.6,11.1,z-1.2,1.6,'#27683f');
+});
+for(let i=0;i<60;i++){const a=i*2.4, r=22+(i%3); clump(Math.cos(a)*r,.3,Math.sin(a)*r,.5+(i%4)*.2,i%2?'#2f7a46':'#1f5c3a')}
+
+/* ape avatar (original design) */
+function ape(fur){
+  const g=new THREE.Group(), f=mat(fur), skin=mat('#e0b48a'), dark=mat('#1d120b');
+  const ball=(par,r,x,y,z,m,sx=1,sy=1,sz=1)=>{const o=new THREE.Mesh(new THREE.SphereGeometry(r,8,6),m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);par.add(o);return o};
+  const head=new THREE.Group(), torso=new THREE.Group(); g.add(head,torso);
+  ball(head,.17,0,0,0,f); ball(head,.12,0,-.04,-.1,skin,1.1,.9,.7);
+  ball(head,.028,-.055,.02,-.19,dark); ball(head,.028,.055,.02,-.19,dark);
+  ball(head,.05,0,-.07,-.18,dark,1.4,.35,.5);
+  ball(head,.07,-.18,.04,0,skin,.5,1,1); ball(head,.07,.18,.04,0,skin,.5,1,1);
+  ball(head,.06,0,.18,-.03,f,.8,1.4,.8);
+  ball(torso,.22,0,0,0,f,1.25,1.15,.9); ball(torso,.14,0,-.03,-.13,skin,1.1,1.2,.5);
+  ball(torso,.05,0,-.22,.2,f);
+  const limb=()=>{const o=new THREE.Mesh(new THREE.CylinderGeometry(.06,.085,1,6),f);g.add(o);return o};
+  const hand=()=>{const o=new THREE.Group();ball(o,R,0,0,0,skin,1,.75,1.15);ball(o,.045,0,.07,0,f,2,.8,2);g.add(o);return o};
+  scene.add(g);
+  return {g,head,torso,arms:[limb(),limb()],hands:[hand(),hand()]};
+}
+const me=ape('#b5561f'), twin=ape('#b5561f'); me.head.visible=false;
+const MZ=-2; /* mirror plane */
+box(0,.05,MZ,2.4,.1,.15,'#ffd34d');
+function pose(a,h,yaw,hp){
+  a.head.position.copy(h); a.torso.position.copy(h).add(V(0,-.4,.05).applyAxisAngle(UP,yaw));
+  a.head.rotation.y=a.torso.rotation.y=yaw;
+  hp.forEach((p,i)=>{
+    a.hands[i].position.copy(p);
+    const sh=a.torso.position.clone().add(V(i?.24:-.24,.1,0).applyAxisAngle(UP,yaw)), d=p.clone().sub(sh), l=d.length()||.01;
+    a.arms[i].position.copy(sh).addScaledVector(d,.5); a.arms[i].scale.y=l;
+    a.arms[i].quaternion.setFromUnitVectors(UP,d.divideScalar(l));
+  });
+}
+function avatars(){
+  const h=head(), f=V(0,0,-1).applyQuaternion(camera.quaternion).applyAxisAngle(UP,rig.rotation.y);
+  const yaw=Math.atan2(-f.x,-f.z);
+  const hp=hands.map(o=>o.mesh.position);
+  pose(me,h,yaw,hp);
+  const flip=p=>V(p.x,p.y,2*MZ-p.z);
+  pose(twin,flip(h),Math.PI-yaw,[flip(hp[1]),flip(hp[0])]);
+}
+
+/* hands */
+const hands=[0,1].map(i=>{
+  const grip=renderer.xr.getControllerGrip(i), ctl=renderer.xr.getController(i);
+  rig.add(grip,ctl);
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(R,16,12),mat('#5a3a22')); mesh.material.visible=false; scene.add(mesh);
+  const h={grip,ctl,mesh,last:V(),anchor:null,n:V(),src:null,held:[],turned:false};
+  ctl.addEventListener('connected',e=>h.src=e.data);
+  ctl.addEventListener('disconnected',()=>{h.src=null;h.anchor=null});
+  return h;
+});
+
+const vel=V(); let armScale=1.2, started0=0;
+const local=p=>p.clone().applyAxisAngle(UP,rig.rotation.y).add(rig.position);
+const head=()=>local(camera.position);
+function handTarget(h){
+  const a=head(); return local(h.grip.position).sub(a).multiplyScalar(armScale).add(a);
+}
+function reset(){
+  rig.position.set(0,0,4.5); vel.set(0,0,0); 
+  hands.forEach(h=>{h.anchor=null;h.last.copy(handTarget(h))});
+}
+
+/* where does a hand moving from a to b first touch a solid? */
+function hit(a,b){
+  let best=null;
+  const d=b.clone().sub(a);
+  for(const s of solids){
+    const e=s.clone().expandByScalar(R);
+    if(e.containsPoint(a)){ // already inside: push out the nearest face
+      if(!e.containsPoint(b)) continue;
+      let m=1e9,ax,side;
+      for(const k of ['x','y','z']) for(const [v,sg] of [[e.min[k],-1],[e.max[k],1]]){
+        const q=Math.abs(b[k]-v); if(q<m){m=q;ax=k;side=sg} }
+      const p=b.clone(); p[ax]=side>0?e.max[ax]:e.min[ax];
+      const n=V(); n[ax]=side; return {p,n,t:0,slip:s.slip};
+    }
+    let t0=0,t1=1,axis=null,sign=0;
+    for(const k of ['x','y','z']){
+      if(Math.abs(d[k])<1e-8){ if(a[k]<e.min[k]||a[k]>e.max[k]){t0=2;break} continue; }
+      let u=(e.min[k]-a[k])/d[k], v=(e.max[k]-a[k])/d[k];
+      if(u>v)[u,v]=[v,u];
+      if(u>t0){t0=u;axis=k;sign=-Math.sign(d[k])}
+      t1=Math.min(t1,v);
+    }
+    if(axis&&t0<=t1&&(!best||t0<best.t)){
+      const n=V(); n[axis]=sign;
+      const p=b.clone(); p[axis]=sign>0?e.max[axis]:e.min[axis];
+      best={p,n,t:t0,slip:s.slip};
+    }
+  }
+  return best;
+}
+function pushBody(offY,r){
+  const c=head(); c.y-=offY;
+  for(const s of solids){
+    const q=s.clampPoint(c,V()), d=c.clone().sub(q), l=d.length();
+    if(l>0&&l<r){ d.divideScalar(l); const push=d.clone().multiplyScalar(r-l);
+      rig.position.add(push); c.add(push);
+      const into=vel.dot(d); if(into<0) vel.addScaledVector(d,-into);
+      if(d.y>.7){vel.x*=.85;vel.z*=.85} }
+  }
+}
+
+function step(dt){
+  const before=rig.position.clone();
+  const anchored=hands.some(h=>h.anchor);
+  if(!anchored){ vel.y-=9.8*dt; rig.position.addScaledVector(vel,dt); }
+  pushBody(0,.2); pushBody(.5,.25);
+
+  const corr=V(); let n=0;
+  for(const h of hands){
+    if(!h.src) continue;
+    const want=handTarget(h);
+    if(h.anchor){
+      const off=want.clone().sub(h.anchor);
+      if(h.n.y<.5) h.anchor.y-=.7*dt; // walls slide
+      if(off.dot(h.n)>.002||off.length()>.5) h.anchor=null;
+    }
+    if(!h.anchor){
+      const c=hit(h.last,want);
+      if(c&&c.slip){ // ice: block the hand but do not grip
+        corr.add(c.p).sub(want);n++;h.mesh.userData.ice=c.p}
+      else if(c){h.anchor=c.p;h.n.copy(c.n);
+        h.src.gamepad?.hapticActuators?.[0]?.pulse(.4,30);}
+    }
+    if(h.anchor){corr.add(h.anchor).sub(want);n++}
+  }
+  if(n){ rig.position.addScaledVector(corr,1/n);
+    const now=rig.position.clone().sub(before).divideScalar(dt);
+    vel.lerp(now,.35).clampLength(0,8);
+  }
+  pushBody(0,.2); pushBody(.5,.25);
+  for(const h of hands){
+    const p=h.anchor||h.mesh.userData.ice||handTarget(h); h.mesh.userData.ice=null;
+    h.last.copy(p); h.mesh.position.copy(p); h.mesh.visible=!!h.src;
+  }
+  if(anchored&&!hands.some(h=>h.anchor)) vel.multiplyScalar(1.15).clampLength(0,8);
+  if(rig.position.y<-8) reset();
+}
+
+function buttons(){
+  for(const h of hands){
+    const g=h.src?.gamepad; if(!g) continue;
+    const down=i=>g.buttons[i]?.pressed, press=i=>down(i)&&!h.held[i];
+    if(press(4)&&hands[0].src&&hands[1].src){
+      const span=hands[0].grip.position.distanceTo(hands[1].grip.position);
+      if(span>.4) armScale=THREE.MathUtils.clamp(1.9/span,1,1.8);
+    }
+    if(press(5)) reset();
+    const x=g.axes[2]||0;
+    if(h.src.handedness==='right'){
+      if(Math.abs(x)>.7&&!h.turned){
+        const a=head(); rig.rotation.y-=Math.sign(x)*Math.PI/4;
+        rig.position.add(a.sub(head()));
+        hands.forEach(o=>{o.anchor=null;o.last.copy(handTarget(o))});
+      }
+      h.turned=Math.abs(x)>.7;
+    }
+    h.held=g.buttons.map(b=>b.pressed);
+  }
+}
+
+/* mirror frame */
+const deco=(x,y,z,w,h,d,c,par=scene)=>{const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));o.position.set(x,y,z);par.add(o);return o};
+deco(-1.55,1.4,MZ,.15,2.8,.15,'#ffd34d'); deco(1.55,1.4,MZ,.15,2.8,.15,'#ffd34d'); deco(0,2.8,MZ,3.25,.15,.15,'#ffd34d');
+const pane=deco(0,1.4,MZ,3,2.7,.01,'#cfefff'); pane.material.transparent=true; pane.material.opacity=.12; pane.material.depthWrite=false;
+
+/* shop and saving */
+const ITEMS=[{id:'cap',name:'Red cap',price:20,slot:'hat'},{id:'crown',name:'Crown',price:100,slot:'hat'},
+  {id:'shades',name:'Shades',price:40,slot:'face'},{id:'bow',name:'Bow tie',price:30,slot:'neck'}];
+let data={coins:50,owned:[],worn:{}}, ticket=null, status='Saved on this device';
+const read=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const keep=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+try{data={...data,...JSON.parse(read('apeSave'))}}catch(e){}
+function model(id){
+  const g=new THREE.Group();
+  if(id==='cap'){deco(0,.17,0,.22,.09,.22,'#d6332a',g);deco(0,.14,-.15,.16,.025,.14,'#d6332a',g)}
+  if(id==='crown'){deco(0,.18,0,.22,.07,.22,'#ffd34d',g);[-.08,0,.08].forEach(x=>deco(x,.26,-.09,.045,.1,.045,'#ffd34d',g))}
+  if(id==='shades'){deco(-.06,.02,-.215,.09,.05,.02,'#111',g);deco(.06,.02,-.215,.09,.05,.02,'#111',g);deco(0,.03,-.215,.05,.015,.02,'#111',g)}
+  if(id==='bow'){deco(-.07,.12,-.22,.1,.08,.04,'#6a3fd1',g);deco(.07,.12,-.22,.1,.08,.04,'#6a3fd1',g);deco(0,.12,-.23,.05,.04,.05,'#fff',g)}
+  return g;
+}
+function label(x,y,z){
+  const c=document.createElement('canvas');c.width=256;c.height=64;
+  const t=new THREE.CanvasTexture(c), o=new THREE.Sprite(new THREE.SpriteMaterial({map:t}));
+  o.position.set(x,y,z);o.scale.set(1,.25,1);scene.add(o);
+  return text=>{const g=c.getContext('2d');g.fillStyle='#fff4d6';g.fillRect(0,0,256,64);g.fillStyle='#2b1c10';
+    g.font='bold 26px system-ui';g.textAlign='center';g.fillText(text,128,42);t.needsUpdate=true};
+}
+const stands=ITEMS.map((it,i)=>{
+  const x=[-1.8,-.7,.7,1.8][i]; deco(x,.35,2,.45,.7,.45,'#a86b34');
+  const show=model(it.id); show.position.set(x,it.slot==='neck'?.8:it.slot==='face'?.95:.75,2.1); scene.add(show);
+  return {it,pos:V(x,.9,2),sign:label(x,1.35+(i%2)*.28,2),inside:false};
+});
+const title=label(0,2,2), info=document.getElementById('info');
+const worn=[me,twin].map(a=>ITEMS.map(it=>{const m=model(it.id);(it.slot==='neck'?a.torso:a.head).add(m);return m}));
+function refresh(){
+  worn.forEach(list=>list.forEach((m,i)=>m.visible=data.worn[ITEMS[i].slot]===ITEMS[i].id));
+  stands.forEach(({it,sign})=>sign(data.worn[it.slot]===it.id?it.name+': on':data.owned.includes(it.id)?it.name+': owned':it.name+': '+it.price));
+  title('Shop. Coins: '+data.coins); info.textContent=`Coins: ${data.coins}. ${status}`;
+}
+async function pf(path,body){
+  const r=await fetch(`https://${TITLE_ID}.playfabapi.com/Client/${path}`,{method:'POST',
+    headers:{'Content-Type':'application/json',...(ticket&&{'X-Authorization':ticket})},body:JSON.stringify(body)});
+  const j=await r.json(); if(!r.ok) throw new Error(j.errorMessage||j.error); return j.data;
+}
+let online=false;
+async function connect(){
+  if(!TITLE_ID) return;
+  try{
+    let id=read('apeId'); if(!id){id=crypto.randomUUID();keep('apeId',id)}
+    ticket=(await pf('LoginWithCustomID',{TitleId:TITLE_ID,CustomId:id,CreateAccount:true})).SessionTicket;
+    const saved=(await pf('GetUserData',{Keys:['ape']})).Data?.ape;
+    if(saved) data={...data,...JSON.parse(saved.Value)};
+    online=true; status='Saved to PlayFab'; save();
+  }catch(e){status='PlayFab error: '+e.message} refresh();
+}
+function save(){
+  keep('apeSave',JSON.stringify(data));
+  if(online) pf('UpdateUserData',{Data:{ape:JSON.stringify(data)}}).catch(()=>{status='PlayFab save failed';refresh()});
+}
+let earn=0, autosave=0;
+function shopTick(dt){
+  earn+=dt; autosave+=dt;
+  if(earn>=5){earn=0;data.coins++;refresh()}
+  if(autosave>=30){autosave=0;save()}
+  const h=head();
+  for(const st of stands){
+    const near=hands.some(o=>o.src&&o.mesh.position.distanceTo(st.pos)<.3);
+    if(near&&!st.inside){
+      const it=st.it, has=data.owned.includes(it.id);
+      if(!has&&data.coins>=it.price){data.coins-=it.price;data.owned.push(it.id);data.worn[it.slot]=it.id}
+      else if(has) data.worn[it.slot]=data.worn[it.slot]===it.id?null:it.id;
+      refresh(); save();
+    }
+    st.inside=near;
+  }
+  twin.g.visible=Math.abs(h.x)<3&&h.z>MZ&&h.z<MZ+8;
+}
+refresh(); connect();
+
+const clock=new THREE.Clock(); let started=false;
+reset();
+renderer.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.033);
+  if(renderer.xr.isPresenting){
+    // wait for the first tracked pose before starting the round
+    if(!started&&hands.every(h=>h.src)&&hands[0].grip.position.lengthSq()>0){started=true;reset()}
+    if(started&&dt>0){buttons();step(dt);avatars();shopTick(dt)}
+  }
+  renderer.render(scene,camera);
+});
+renderer.xr.addEventListener('sessionstart',()=>{document.getElementById('ui').style.display='none'});
+renderer.xr.addEventListener('sessionend',()=>{document.getElementById('ui').style.display='';camera.rotation.set(0,0,0);started=false;camera.position.set(0,1.6,0)});
+
+document.getElementById('where').textContent='Address: '+location.href.slice(0,60);
+const go=document.getElementById('go');
+const no=t=>{go.textContent=t;go.disabled=true};
+const why=()=>window.top!==window?'Inside a preview or frame. Open the direct link'
+  :!/^https?:$/.test(location.protocol)?'Opened as a file. Upload it and open the link'
+  :!isSecureContext?'Not secure: the address must start with https://'
+  :'This browser has no VR. Use the headset browser';
+if(!navigator.xr) no(why());
+else navigator.xr.isSessionSupported('immersive-vr').then(ok=>{
+  if(!ok) return no('No VR headset found');
+  go.disabled=false; go.textContent='Enter VR';
+  go.onclick=()=>navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']})
+    .then(s=>renderer.xr.setSession(s)).catch(()=>no(/^https?:$/.test(location.protocol)&&window.top===window?'VR blocked: reload and allow VR':why()));
+  if(matchMedia('(display-mode: standalone)').matches) go.onclick();
+}).catch(()=>no(/^https?:$/.test(location.protocol)&&window.top===window?'VR blocked: reload and allow VR':why()));
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script>
+</body>
+</html>
